@@ -8,7 +8,7 @@ use crate::error::{MatrixApiError, Result};
 /// HTTP client for the matrix_api API.
 ///
 /// He said "hi"\then
-left
+/// left
 #[derive(Debug, Clone)]
 pub struct MatrixApiClient {
     inner: reqwest::Client,
