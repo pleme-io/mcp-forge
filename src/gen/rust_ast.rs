@@ -770,6 +770,12 @@ pub enum Stmt {
         scrutinee: Expr,
         arms: Vec<MatchArm>,
     },
+    LetMatch {
+        name: Ident,
+        mutable: bool,
+        scrutinee: Expr,
+        arms: Vec<MatchArm>,
+    },
 }
 
 impl Stmt {
@@ -841,22 +847,39 @@ impl Stmt {
                 newline(out, indent);
                 out.push('}');
             }
-            Self::Match { scrutinee, arms } => {
-                out.push_str("match ");
-                scrutinee.render(out, indent);
-                out.push_str(" {");
-                for arm in arms {
-                    newline(out, indent + 1);
-                    arm.pattern.render(out, indent + 1);
-                    out.push_str(" => ");
-                    arm.body.render(out, indent + 1);
-                    out.push(',');
+            Self::Match { scrutinee, arms } => render_match(scrutinee, arms, out, indent),
+            Self::LetMatch {
+                name,
+                mutable,
+                scrutinee,
+                arms,
+            } => {
+                out.push_str("let ");
+                if *mutable {
+                    out.push_str("mut ");
                 }
-                newline(out, indent);
-                out.push('}');
+                out.push_str(name.as_str());
+                out.push_str(" = ");
+                render_match(scrutinee, arms, out, indent);
+                out.push(';');
             }
         }
     }
+}
+
+fn render_match(scrutinee: &Expr, arms: &[MatchArm], out: &mut String, indent: usize) {
+    out.push_str("match ");
+    scrutinee.render(out, indent);
+    out.push_str(" {");
+    for arm in arms {
+        newline(out, indent + 1);
+        arm.pattern.render(out, indent + 1);
+        out.push_str(" => ");
+        arm.body.render(out, indent + 1);
+        out.push(',');
+    }
+    newline(out, indent);
+    out.push('}');
 }
 
 /// A brace-delimited sequence of statements.

@@ -124,6 +124,7 @@ pub struct OpParameter {
     pub required: bool,
     pub rust_type: RustType,
     pub description: Option<String>,
+    pub noop: Option<Noop>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,6 +165,64 @@ pub struct FieldDef {
     pub required: bool,
     pub description: Option<String>,
     pub default_value: Option<serde_json::Value>,
+    pub noop: Option<Noop>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Noop {
+    pub removed_in: String,
+    pub since: String,
+    pub note: String,
+}
+
+pub const NOOP_MARKER: &str = "x-pleme-noop";
+pub const DEPRECATED_ENUM_MARKER: &str = "x-pleme-deprecated-enum";
+
+impl Noop {
+    #[must_use]
+    pub fn of(schema: &Schema) -> Option<Self> {
+        let marker = schema.extension(NOOP_MARKER)?;
+        let text = |key: &str| {
+            marker
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        Some(Self {
+            removed_in: text("removed_in"),
+            since: text("since"),
+            note: text("note"),
+        })
+    }
+
+    #[must_use]
+    pub fn detail(&self) -> String {
+        let mut out = format!("removed in {} (since {})", self.removed_in, self.since);
+        if !self.note.is_empty() {
+            out.push_str(". ");
+            out.push_str(&self.note);
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn notice(&self) -> String {
+        format!("Deprecated, has no effect: {}", self.detail())
+    }
+
+    #[must_use]
+    pub fn warning(&self, name: &str) -> String {
+        format!("warning: {name} is deprecated, has no effect: {}", self.detail())
+    }
+
+    #[must_use]
+    pub fn describe(&self, description: Option<&str>) -> String {
+        match description {
+            Some(d) if !d.is_empty() => format!("{}. {d}", self.notice()),
+            _ => self.notice(),
+        }
+    }
 }
 
 // ── Type Definitions ───────────────────────────────────────────────────────
@@ -346,16 +405,7 @@ impl<'a> Converter<'a> {
         }
         self.emitted.insert(rust_name.clone());
 
-        // Check if it's an enum.
-        if let Some(enum_vals) = &schema.enum_values {
-            let variants = enum_vals
-                .iter()
-                .filter_map(|v| v.as_str().map(std::string::String::from))
-                .map(|s| EnumVariant {
-                    rust_name: camel_ident(&s),
-                    name: s,
-                })
-                .collect();
+        if let Some(variants) = enum_variants(schema) {
 
             self.types.push(TypeDef {
                 name: name.to_string(),
@@ -363,7 +413,7 @@ impl<'a> Converter<'a> {
                 fields: Vec::new(),
                 is_enum: true,
                 enum_variants: variants,
-                description: schema.description.clone(),
+                description: schema_description(schema),
                 alias: None,
             });
             return rust_name;
@@ -404,7 +454,7 @@ impl<'a> Converter<'a> {
             fields,
             is_enum: false,
             enum_variants: Vec::new(),
-            description: schema.description.clone(),
+            description: schema_description(schema),
             alias: None,
         });
 
@@ -458,7 +508,8 @@ impl<'a> Converter<'a> {
         let mut fields = Vec::new();
         for (name, prop) in &schema.properties {
             let rust_name = snake_ident(name);
-            let required = schema.required.contains(name);
+            let noop = Noop::of(prop);
+            let required = noop.is_none() && schema.required.contains(name);
             let mut rust_type = self.schema_to_rust_type(prop, Some(name));
 
             if !required && !matches!(rust_type, RustType::Option(_)) {
@@ -472,6 +523,7 @@ impl<'a> Converter<'a> {
                 required,
                 description: prop.description.clone(),
                 default_value: prop.default.clone(),
+                noop,
             });
         }
         fields
@@ -508,26 +560,18 @@ impl<'a> Converter<'a> {
         }
 
         // Handle enum at the field level — promote to a named type.
-        if let Some(enum_vals) = &schema.enum_values {
+        if let Some(variants) = enum_variants(schema) {
             if let Some(ctx) = context_name {
                 let enum_name = camel_ident(ctx);
                 if !self.emitted.contains(&enum_name) {
                     self.emitted.insert(enum_name.clone());
-                    let variants = enum_vals
-                        .iter()
-                        .filter_map(|v| v.as_str().map(std::string::String::from))
-                        .map(|s| EnumVariant {
-                            rust_name: camel_ident(&s),
-                            name: s,
-                        })
-                        .collect();
                     self.types.push(TypeDef {
                         name: ctx.to_string(),
                         rust_name: enum_name.clone(),
                         fields: Vec::new(),
                         is_enum: true,
                         enum_variants: variants,
-                        description: schema.description.clone(),
+                        description: schema_description(schema),
                         alias: None,
                     });
                 }
@@ -681,8 +725,13 @@ impl<'a> Converter<'a> {
             self.schema_to_rust_type(s, Some(&param.name))
         });
 
+        let noop = param
+            .schema
+            .as_ref()
+            .and_then(Noop::of)
+            .filter(|_| location != ParamLocation::Path);
         // Path params are always required.
-        let required = param.required || location == ParamLocation::Path;
+        let required = noop.is_none() && (param.required || location == ParamLocation::Path);
 
         if !required && !matches!(rust_type, RustType::Option(_)) {
             rust_type = RustType::Option(Box::new(rust_type));
@@ -695,6 +744,7 @@ impl<'a> Converter<'a> {
             required,
             rust_type,
             description: param.description.clone(),
+            noop,
         }
     }
 
@@ -786,6 +836,44 @@ impl<'a> Converter<'a> {
             }
         }
         None
+    }
+}
+
+fn enum_variants(schema: &Schema) -> Option<Vec<EnumVariant>> {
+    let declared = schema.enum_values.as_deref();
+    let carried = schema
+        .extension(DEPRECATED_ENUM_MARKER)
+        .and_then(serde_json::Value::as_array);
+    if declared.is_none() && carried.is_none() {
+        return None;
+    }
+    let mut names: Vec<std::string::String> = Vec::new();
+    for value in declared
+        .into_iter()
+        .flatten()
+        .chain(carried.into_iter().flatten())
+    {
+        if let Some(name) = value.as_str()
+            && !names.iter().any(|n| n == name)
+        {
+            names.push(name.to_string());
+        }
+    }
+    Some(
+        names
+            .into_iter()
+            .map(|s| EnumVariant {
+                rust_name: camel_ident(&s),
+                name: s,
+            })
+            .collect(),
+    )
+}
+
+fn schema_description(schema: &Schema) -> Option<std::string::String> {
+    match Noop::of(schema) {
+        Some(noop) => Some(noop.describe(schema.description.as_deref())),
+        None => schema.description.clone(),
     }
 }
 

@@ -119,15 +119,19 @@ fn generate_struct(out: &mut String, typedef: &TypeDef, spec: &ApiSpec) {
 
 fn generate_field(out: &mut String, field: &FieldDef, owner: &str) {
     // Doc comment
-    if let Some(ref desc) = field.description {
-        push_doc(out, "    ", desc);
-    }
-
-    if !field.required {
-        if field.rust_type.is_option() {
-            out.push_str("    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n");
-        } else {
-            out.push_str("    #[serde(default)]\n");
+    if let Some(noop) = &field.noop {
+        push_doc(out, "    ", &noop.describe(field.description.as_deref()));
+        out.push_str("    #[serde(skip)]\n");
+    } else {
+        if let Some(ref desc) = field.description {
+            push_doc(out, "    ", desc);
+        }
+        if !field.required {
+            if field.rust_type.is_option() {
+                out.push_str("    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n");
+            } else {
+                out.push_str("    #[serde(default)]\n");
+            }
         }
     }
 
@@ -476,6 +480,7 @@ mod tests {
                 required: true,
                 description: None,
                 default_value: None,
+                noop: None,
             }],
             is_enum: false,
             enum_variants: vec![],
@@ -501,6 +506,7 @@ mod tests {
             required: true,
             description: None,
             default_value: None,
+            noop: None,
         });
         let spec = make_spec(vec![item_with_keyword], vec![]);
         let code = generate(&spec);
@@ -704,6 +710,7 @@ mod tests {
                 required: true,
                 description: None,
                 default_value: None,
+                noop: None,
             }],
             is_enum: false,
             enum_variants: vec![],

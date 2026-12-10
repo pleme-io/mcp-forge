@@ -9,7 +9,7 @@ use super::rust_ast::{
     ImplItem, Item, MatchArm, Param, Params, Path, Stmt, StrLit, StructDef, TypeExpr, UseTree,
     render_file,
 };
-use crate::ir::{ApiSpec, HttpMethod, OpParameter, Operation, ParamLocation, RustType};
+use crate::ir::{ApiSpec, HttpMethod, Noop, OpParameter, Operation, ParamLocation, RustType};
 use heck::{ToSnakeCase, ToUpperCamelCase};
 
 // ── Identifier helpers ─────────────────────────────────────────────────────
@@ -224,7 +224,7 @@ fn input_struct(op: &Operation) -> Option<StructDef> {
     let mut fields = Vec::new();
     for p in &params {
         fields.push(FieldDecl {
-            attrs: field_attrs(&p.description, &p.rust_type, p.required),
+            attrs: field_attrs(&input_description(p.description.as_ref(), p.noop.as_ref()), &p.rust_type, p.required),
             public: false,
             name: member(&p.rust_name),
             ty: input_field_ty(&p.rust_type, p.required),
@@ -233,7 +233,7 @@ fn input_struct(op: &Operation) -> Option<StructDef> {
     if let Some(body) = body_fields {
         for f in body {
             fields.push(FieldDecl {
-                attrs: field_attrs(&f.description, &f.rust_type, f.required),
+                attrs: field_attrs(&input_description(f.description.as_ref(), f.noop.as_ref()), &f.rust_type, f.required),
                 public: false,
                 name: member(&f.rust_name),
                 ty: input_field_ty(&f.rust_type, f.required),
@@ -318,6 +318,41 @@ fn model_schema_attr(rt: &RustType, required: bool) -> Option<Attr> {
             optional_unless(TypeExpr::Ir(schema_stand_in(rt)), rt, required).to_rust(),
         ),
     })
+}
+
+fn input_description(description: Option<&String>, noop: Option<&Noop>) -> Option<String> {
+    match noop {
+        Some(n) => Some(n.describe(description.map(String::as_str))),
+        None => description.cloned(),
+    }
+}
+
+fn noop_inputs(op: &Operation) -> Vec<(&str, &Noop)> {
+    let params = input_params(op)
+        .into_iter()
+        .filter_map(|p| p.noop.as_ref().map(|n| (p.rust_name.as_str(), n)));
+    let fields = op
+        .request_body
+        .iter()
+        .flat_map(|b| &b.fields)
+        .filter_map(|f| f.noop.as_ref().map(|n| (f.rust_name.as_str(), n)));
+    params.chain(fields).collect()
+}
+
+fn noop_warning(name: &str, noop: &Noop) -> Stmt {
+    Stmt::If {
+        cond: call(input_field(name), "is_some", vec![]),
+        then: Block(vec![Stmt::Assign {
+            lhs: var("answer"),
+            rhs: Expr::Format(
+                FormatTemplate::new()
+                    .captured(id("answer"))
+                    .lit("\n")
+                    .lit(noop.warning(name)),
+                vec![],
+            ),
+        }]),
+    }
 }
 
 fn body_input(op: &Operation) -> bool {
@@ -572,7 +607,7 @@ fn client_args(op: &Operation, has_body: bool) -> Vec<Expr> {
     for p in op
         .parameters
         .iter()
-        .filter(|p| p.location == ParamLocation::Query)
+        .filter(|p| p.location == ParamLocation::Query && p.noop.is_none())
     {
         if p.rust_type.is_option() {
             args.push(call(input_field(&p.rust_name), "as_deref", vec![]));
@@ -667,14 +702,27 @@ fn tool_method(op: &Operation) -> FnDef {
         ),
     };
 
-    body.push(Stmt::Match {
-        scrutinee: Expr::Await(Box::new(call(
-            Expr::Field(Box::new(var("self")), id("client")),
-            &method_name,
-            client_args(op, has_body),
-        ))),
-        arms: vec![ok_arm, err_arm],
-    });
+    let scrutinee = Expr::Await(Box::new(call(
+        Expr::Field(Box::new(var("self")), id("client")),
+        &method_name,
+        client_args(op, has_body),
+    )));
+    let noops = noop_inputs(op);
+    if noops.is_empty() {
+        body.push(Stmt::Match {
+            scrutinee,
+            arms: vec![ok_arm, err_arm],
+        });
+    } else {
+        body.push(Stmt::LetMatch {
+            name: id("answer"),
+            mutable: true,
+            scrutinee,
+            arms: vec![ok_arm, err_arm],
+        });
+        body.extend(noops.into_iter().map(|(name, noop)| noop_warning(name, noop)));
+        body.push(Stmt::Tail(var("answer")));
+    }
 
     FnDef {
         doc: Doc::default(),
@@ -713,7 +761,11 @@ fn request_body_stmt(op: &Operation) -> Stmt {
                 .map(|f| {
                     FieldInit::Named(
                         member(&f.rust_name),
-                        call(input_field(&f.rust_name), "clone", vec![]),
+                        if f.noop.is_some() {
+                            var("None")
+                        } else {
+                            call(input_field(&f.rust_name), "clone", vec![])
+                        },
                     )
                 })
                 .collect()
@@ -875,6 +927,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: Some("The item ID".into()),
+                noop: None,
             }],
             request_body: None,
             response_type: Some(RustType::Named("Item".into())),
@@ -916,6 +969,7 @@ mod tests {
                     required: true,
                     description: Some("Item name".into()),
                     default_value: None,
+                    noop: None,
                 }],
                 type_name: Some("CreateItemRequest".into()),
                 items: None,
@@ -964,6 +1018,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: None,
+                noop: None,
             }],
             request_body: None,
             response_type: Some(RustType::Value),
@@ -1009,6 +1064,7 @@ mod tests {
                         required: true,
                         description: None,
                         default_value: None,
+                        noop: None,
                     },
                     FieldDef {
                         name: "count".into(),
@@ -1017,6 +1073,7 @@ mod tests {
                         required: true,
                         description: None,
                         default_value: None,
+                        noop: None,
                     },
                 ],
                 type_name: Some("CreateItemRequest".into()),
@@ -1051,6 +1108,7 @@ mod tests {
                     required: true,
                     description: None,
                     default_value: None,
+                    noop: None,
                 }],
                 type_name: Some("CreateRuleRequest".into()),
                 items: None,
@@ -1110,6 +1168,7 @@ mod tests {
                     required: false,
                     description: None,
                     default_value: None,
+                    noop: None,
                 }],
                 type_name: Some("ClientEvent".into()),
                 items: None,
@@ -1258,6 +1317,7 @@ mod tests {
                     required: true,
                     rust_type: RustType::String,
                     description: Some("User identifier".into()),
+                    noop: None,
                 },
                 OpParameter {
                     name: "force".into(),
@@ -1266,6 +1326,7 @@ mod tests {
                     required: false,
                     rust_type: RustType::Option(Box::new(RustType::Bool)),
                     description: None,
+                    noop: None,
                 },
             ],
             request_body: Some(OpRequestBody {
@@ -1277,6 +1338,7 @@ mod tests {
                     required: true,
                     description: Some("Setting value".into()),
                     default_value: None,
+                    noop: None,
                 }],
                 type_name: Some("UpdateSettingRequest".into()),
                 items: None,
@@ -1310,6 +1372,7 @@ mod tests {
                 required: false,
                 rust_type: RustType::Option(Box::new(RustType::String)),
                 description: None,
+                noop: None,
             }],
             request_body: None,
             response_type: Some(RustType::Value),
@@ -1340,6 +1403,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::I64,
                 description: None,
+                noop: None,
             }],
             request_body: None,
             response_type: Some(RustType::Value),
@@ -1371,6 +1435,7 @@ mod tests {
                     required: true,
                     rust_type: RustType::String,
                     description: None,
+                    noop: None,
                 },
                 OpParameter {
                     name: "X-Request-Id".into(),
@@ -1379,6 +1444,7 @@ mod tests {
                     required: false,
                     rust_type: RustType::Option(Box::new(RustType::String)),
                     description: None,
+                    noop: None,
                 },
             ],
             request_body: None,
@@ -1445,6 +1511,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: None,
+                noop: None,
             }],
             request_body: None,
             response_type: Some(RustType::Named("Item".into())),
@@ -1473,6 +1540,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: None,
+                noop: None,
             }],
             request_body: None,
             response_type: Some(RustType::Value),
@@ -1506,6 +1574,7 @@ mod tests {
                     required: true,
                     description: None,
                     default_value: None,
+                    noop: None,
                 }],
                 type_name: None,
                 items: None,

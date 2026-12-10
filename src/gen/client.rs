@@ -644,7 +644,7 @@ fn operation_method(op: &Operation) -> FnDef {
     let query_params: Vec<&OpParameter> = op
         .parameters
         .iter()
-        .filter(|p| p.location == ParamLocation::Query)
+        .filter(|p| p.location == ParamLocation::Query && p.noop.is_none())
         .collect();
 
     let has_body = op.request_body.is_some();
@@ -907,6 +907,7 @@ mod tests {
                     required: true,
                     description: None,
                     default_value: None,
+                    noop: None,
                 }],
                 type_name: Some("CreateItemRequest".into()),
                 items: None,
@@ -1075,6 +1076,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: None,
+                noop: None,
             }],
             request_body: None,
             response_type: Some(RustType::Value),
@@ -1102,6 +1104,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: None,
+                noop: None,
             }],
             request_body: None,
             response_type: Some(RustType::Named("Item".into())),
@@ -1129,6 +1132,7 @@ mod tests {
                     required: true,
                     rust_type: RustType::I64,
                     description: None,
+                    noop: None,
                 },
                 OpParameter {
                     name: "cursor".into(),
@@ -1137,6 +1141,7 @@ mod tests {
                     required: false,
                     rust_type: RustType::Option(Box::new(RustType::String)),
                     description: None,
+                    noop: None,
                 },
             ],
             request_body: None,
@@ -1225,6 +1230,7 @@ mod tests {
             required: true,
             rust_type: RustType::String,
             description: None,
+            noop: None,
         };
         assert_eq!(param_type_string(&param), "&str");
     }
@@ -1238,6 +1244,7 @@ mod tests {
             required: true,
             rust_type: RustType::I64,
             description: None,
+            noop: None,
         };
         assert_eq!(param_type_string(&param), "i64");
     }
@@ -1251,6 +1258,7 @@ mod tests {
             required: false,
             rust_type: RustType::Option(Box::new(RustType::String)),
             description: None,
+            noop: None,
         };
         assert_eq!(param_type_string(&param), "Option<String>");
     }
@@ -1318,6 +1326,7 @@ mod tests {
                     required: false,
                     rust_type: RustType::Option(Box::new(RustType::String)),
                     description: None,
+                    noop: None,
                 },
                 OpParameter {
                     name: "limit".into(),
@@ -1326,6 +1335,7 @@ mod tests {
                     required: true,
                     rust_type: RustType::I64,
                     description: None,
+                    noop: None,
                 },
             ],
             request_body: None,
@@ -1376,6 +1386,7 @@ mod tests {
                     required: false,
                     rust_type: RustType::Option(Box::new(RustType::String)),
                     description: None,
+                    noop: None,
                 },
                 OpParameter {
                     name: "page".into(),
@@ -1384,6 +1395,7 @@ mod tests {
                     required: false,
                     rust_type: RustType::Option(Box::new(RustType::I64)),
                     description: None,
+                    noop: None,
                 },
                 OpParameter {
                     name: "per_page".into(),
@@ -1392,6 +1404,7 @@ mod tests {
                     required: false,
                     rust_type: RustType::Option(Box::new(RustType::I64)),
                     description: None,
+                    noop: None,
                 },
             ],
             request_body: None,
@@ -1440,6 +1453,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: None,
+                noop: None,
             }],
             request_body: None,
             response_type: None, // 204 No Content
@@ -1472,6 +1486,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: None,
+                noop: None,
             }],
             request_body: None,
             response_type: Some(RustType::Named("DeleteResult".into())),
@@ -1504,6 +1519,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: None,
+                noop: None,
             }],
             request_body: Some(OpRequestBody {
                 required: true,
@@ -1606,6 +1622,7 @@ mod tests {
                     required: true,
                     rust_type: RustType::String,
                     description: None,
+                    noop: None,
                 },
                 OpParameter {
                     name: "page".into(),
@@ -1614,6 +1631,7 @@ mod tests {
                     required: false,
                     rust_type: RustType::Option(Box::new(RustType::I64)),
                     description: None,
+                    noop: None,
                 },
             ],
             request_body: None,
@@ -1645,6 +1663,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: None,
+                noop: None,
             }],
             request_body: Some(OpRequestBody {
                 required: true,
@@ -1655,6 +1674,7 @@ mod tests {
                     required: false,
                     description: None,
                     default_value: None,
+                    noop: None,
                 }],
                 type_name: Some("PatchItemRequest".into()),
                 items: None,
@@ -1687,6 +1707,7 @@ mod tests {
                     required: true,
                     rust_type: RustType::String,
                     description: None,
+                    noop: None,
                 },
                 OpParameter {
                     name: "commentId".into(),
@@ -1695,6 +1716,7 @@ mod tests {
                     required: true,
                     rust_type: RustType::String,
                     description: None,
+                    noop: None,
                 },
             ],
             request_body: None,
@@ -1747,6 +1769,7 @@ mod tests {
                 required: true,
                 rust_type: RustType::String,
                 description: None,
+                noop: None,
             }],
             request_body: Some(OpRequestBody {
                 required: true,
@@ -1783,6 +1806,7 @@ mod tests {
                     required: true,
                     description: None,
                     default_value: None,
+                    noop: None,
                 }],
                 type_name: Some("NotifyRequest".into()),
                 items: None,
@@ -1836,6 +1860,7 @@ mod tests {
             required: true,
             rust_type: RustType::Option(Box::new(RustType::String)),
             description: None,
+            noop: None,
         };
         assert_eq!(param_type_string(&param), "String");
     }
@@ -1851,6 +1876,7 @@ mod tests {
             required: false,
             rust_type: RustType::I64,
             description: None,
+            noop: None,
         };
         assert_eq!(param_type_string(&param), "Option<i64>");
     }
@@ -1941,6 +1967,7 @@ mod tests {
             required: true,
             rust_type: RustType::String,
             description: None,
+            noop: None,
         };
         let params = vec![&param];
         let t = path_template("/items/{itemId}/tags", &params);

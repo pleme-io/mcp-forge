@@ -14,6 +14,7 @@ pub fn make_field(name: &str, rust_type: RustType, required: bool) -> FieldDef {
         required,
         description: None,
         default_value: None,
+        noop: None,
     }
 }
 

@@ -1,4 +1,6 @@
 pub mod client;
+#[cfg(test)]
+mod deprecated_noop;
 pub mod format;
 pub mod mcp;
 pub mod rust_ast;
@@ -102,6 +104,7 @@ mod tests {
                         required: false,
                         rust_type: RustType::Option(Box::new(RustType::I64)),
                         description: Some("Max items to return".into()),
+                        noop: None,
                     }],
                     request_body: None,
                     response_type: Some(RustType::Vec(Box::new(RustType::Named("Pet".into())))),
@@ -120,6 +123,7 @@ mod tests {
                         required: true,
                         rust_type: RustType::String,
                         description: None,
+                        noop: None,
                     }],
                     request_body: None,
                     response_type: Some(RustType::Named("Pet".into())),
@@ -145,6 +149,7 @@ mod tests {
                                 required: true,
                                 description: Some("The pet name".into()),
                                 default_value: None,
+                                noop: None,
                             },
                             FieldDef {
                                 name: "tag".into(),
@@ -153,6 +158,7 @@ mod tests {
                                 required: false,
                                 description: None,
                                 default_value: None,
+                                noop: None,
                             },
                         ],
                         type_name: Some("CreatePetRequest".into()),
@@ -174,6 +180,7 @@ mod tests {
                         required: true,
                         rust_type: RustType::String,
                         description: None,
+                        noop: None,
                     }],
                     request_body: None,
                     response_type: None,
@@ -192,6 +199,7 @@ mod tests {
                             required: true,
                             description: None,
                             default_value: None,
+                            noop: None,
                         },
                         FieldDef {
                             name: "name".into(),
@@ -200,6 +208,7 @@ mod tests {
                             required: true,
                             description: None,
                             default_value: None,
+                            noop: None,
                         },
                         FieldDef {
                             name: "tag".into(),
@@ -208,6 +217,7 @@ mod tests {
                             required: false,
                             description: None,
                             default_value: None,
+                            noop: None,
                         },
                         FieldDef {
                             name: "status".into(),
@@ -218,6 +228,7 @@ mod tests {
                             required: false,
                             description: None,
                             default_value: None,
+                            noop: None,
                         },
                     ],
                     is_enum: false,
@@ -258,6 +269,7 @@ mod tests {
                             required: true,
                             description: Some("The pet name".into()),
                             default_value: None,
+                            noop: None,
                         },
                         FieldDef {
                             name: "tag".into(),
@@ -266,6 +278,7 @@ mod tests {
                             required: false,
                             description: None,
                             default_value: None,
+                            noop: None,
                         },
                     ],
                     is_enum: false,
@@ -697,6 +710,7 @@ mod tests {
             required,
             rust_type: ty,
             description: Some(HOSTILE.into()),
+            noop: None,
         }
     }
 
@@ -708,6 +722,7 @@ mod tests {
             required: true,
             rust_type: RustType::String,
             description: None,
+            noop: None,
         }
     }
 
@@ -750,6 +765,7 @@ mod tests {
             required: true,
             description: Some(HOSTILE.into()),
             default_value: None,
+            noop: None,
         };
         let named = |n: &str| Some(RustType::Named(n.into()));
 

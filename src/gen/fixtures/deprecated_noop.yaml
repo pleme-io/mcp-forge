@@ -1,0 +1,89 @@
+openapi: 3.0.3
+info:
+  title: Widget Store
+  version: 1.0.0
+paths:
+  /get-widget:
+    post:
+      operationId: getWidget
+      summary: Get a widget
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/getWidget'
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/getWidgetOutput'
+  /widgets:
+    get:
+      operationId: listWidgets
+      summary: List widgets
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: string
+        - name: legacy-filter
+          in: query
+          required: true
+          schema:
+            type: string
+            deprecated: true
+            x-pleme-noop:
+              removed_in: 5.0.43
+              since: '2026-12-10'
+              note: the API ignores the filter
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/getWidgetOutput'
+components:
+  schemas:
+    widgetMode:
+      type: string
+      enum:
+        - fast
+      x-pleme-deprecated-enum:
+        - classic
+    getWidget:
+      type: object
+      required:
+        - name
+        - legacy-mode
+      properties:
+        name:
+          type: string
+        mode:
+          $ref: '#/components/schemas/widgetMode'
+        legacy-mode:
+          type: string
+          description: The old rendering mode
+          deprecated: true
+          x-pleme-noop:
+            removed_in: 5.0.43
+            since: '2026-12-10'
+            note: the API ignores the mode
+    getWidgetOutput:
+      type: object
+      required:
+        - id
+        - legacy-score
+      properties:
+        id:
+          type: string
+        legacy-score:
+          type: integer
+          deprecated: true
+          x-pleme-noop:
+            removed_in: 5.0.43
+            since: '2026-12-10'
+            note: no longer returned
