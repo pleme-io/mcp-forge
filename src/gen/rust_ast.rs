@@ -106,10 +106,69 @@ impl Ident {
         Ok(Self(text.to_string()))
     }
 
+    /// Validate `text` as an identifier in binding or member position,
+    /// escaping a keyword to its raw form (`type` becomes `r#type`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidIdent`] under the same rules as [`Ident::new`].
+    pub fn member(text: &str) -> Result<Self, InvalidIdent> {
+        let ident = Self::new(text)?;
+        if is_rust_keyword(text) {
+            Ok(Self(format!("r#{text}")))
+        } else {
+            Ok(ident)
+        }
+    }
+
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+#[must_use]
+pub fn is_rust_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "as" | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            | "async"
+            | "await"
+            | "dyn"
+    )
 }
 
 /// A `::`-separated path, e.g. `std::time::Duration` or `Self`.
@@ -1254,6 +1313,14 @@ pub fn render_file(items: &[Item]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn member_escapes_keywords_and_keeps_plain_names() {
+        assert_eq!(Ident::member("type").unwrap().as_str(), "r#type");
+        assert_eq!(Ident::member("match").unwrap().as_str(), "r#match");
+        assert_eq!(Ident::member("name").unwrap().as_str(), "name");
+        assert!(Ident::member("bad-name").is_err());
+    }
 
     fn id(s: &str) -> Ident {
         Ident::new(s).unwrap()

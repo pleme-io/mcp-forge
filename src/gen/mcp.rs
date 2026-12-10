@@ -39,8 +39,13 @@ fn call(receiver: Expr, method: &str, args: Vec<Expr>) -> Expr {
 }
 
 /// `input.<name>`
+fn member(name: &str) -> Ident {
+    Ident::member(name)
+        .unwrap_or_else(|e| panic!("code generator built an illegal Rust identifier: {e}"))
+}
+
 fn input_field(name: &str) -> Expr {
-    Expr::Field(Box::new(var("input")), id(name))
+    Expr::Field(Box::new(var("input")), member(name))
 }
 
 /// `|e| e.to_string()`
@@ -232,7 +237,7 @@ fn input_struct(op: &Operation) -> Option<StructDef> {
         fields.push(FieldDecl {
             attrs: described(&p.description),
             public: false,
-            name: id(&p.rust_name),
+            name: member(&p.rust_name),
             ty: input_field_ty(&p.rust_type, p.required),
         });
     }
@@ -241,7 +246,7 @@ fn input_struct(op: &Operation) -> Option<StructDef> {
             fields.push(FieldDecl {
                 attrs: described(&f.description),
                 public: false,
-                name: id(&f.rust_name),
+                name: member(&f.rust_name),
                 ty: input_field_ty(&f.rust_type, f.required),
             });
         }
@@ -646,7 +651,7 @@ fn request_body_stmt(op: &Operation) -> Stmt {
                 .iter()
                 .map(|f| {
                     FieldInit::Named(
-                        id(&f.rust_name),
+                        member(&f.rust_name),
                         call(input_field(&f.rust_name), "clone", vec![]),
                     )
                 })
@@ -963,6 +968,37 @@ mod tests {
         assert!(code.contains("name: input.name.clone(),"));
         assert!(code.contains("count: input.count.clone(),"));
         assert!(code.contains("&req"));
+    }
+
+    #[test]
+    fn keyword_body_field_is_escaped_in_input_and_request() {
+        let op = Operation {
+            id: "create_rule".into(),
+            method: HttpMethod::Post,
+            path: "/rules".into(),
+            summary: Some("Create a rule".into()),
+            description: None,
+            parameters: vec![],
+            request_body: Some(OpRequestBody {
+                required: true,
+                fields: vec![FieldDef {
+                    name: "type".into(),
+                    rust_name: "type".into(),
+                    rust_type: RustType::String,
+                    required: true,
+                    description: None,
+                    default_value: None,
+                }],
+                type_name: Some("CreateRuleRequest".into()),
+            }),
+            response_type: Some(RustType::Named("Rule".into())),
+            errors: vec![],
+        };
+        let code = generate(&make_spec(vec![op]));
+        assert!(code.contains("    r#type: String,"));
+        assert!(code.contains("r#type: input.r#type.clone(),"));
+        assert!(!code.contains(" type: "));
+        assert!(!code.contains("input.type"));
     }
 
     // -- Helper function tests --

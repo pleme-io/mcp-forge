@@ -1,3 +1,4 @@
+use super::rust_ast::is_rust_keyword;
 use crate::ir::{ApiSpec, FieldDef, RustType, TypeDef};
 
 /// Generate the `src/api/types.rs` file from the API spec.
@@ -224,49 +225,6 @@ fn infer_enum_rename(typedef: &TypeDef) -> Option<String> {
     }
 
     None
-}
-
-fn is_rust_keyword(name: &str) -> bool {
-    matches!(
-        name,
-        "as" | "break"
-            | "const"
-            | "continue"
-            | "crate"
-            | "else"
-            | "enum"
-            | "extern"
-            | "false"
-            | "fn"
-            | "for"
-            | "if"
-            | "impl"
-            | "in"
-            | "let"
-            | "loop"
-            | "match"
-            | "mod"
-            | "move"
-            | "mut"
-            | "pub"
-            | "ref"
-            | "return"
-            | "self"
-            | "Self"
-            | "static"
-            | "struct"
-            | "super"
-            | "trait"
-            | "true"
-            | "type"
-            | "unsafe"
-            | "use"
-            | "where"
-            | "while"
-            | "async"
-            | "await"
-            | "dyn"
-    )
 }
 
 #[cfg(test)]
