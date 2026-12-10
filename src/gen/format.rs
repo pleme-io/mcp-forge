@@ -93,7 +93,7 @@ fn generate_format_fn(
         generate_list_format(out, typedef, list_field, spec);
     } else {
         // Single-object response -- format each field
-        generate_single_format(out, typedef);
+        generate_single_format(out, typedef, spec);
     }
 
     out.push_str("}\n\n");
@@ -193,7 +193,7 @@ fn generate_compact_item_format(out: &mut String, typedef: &TypeDef) {
     ));
 }
 
-fn generate_single_format(out: &mut String, typedef: &TypeDef) {
+fn generate_single_format(out: &mut String, typedef: &TypeDef, spec: &ApiSpec) {
     out.push_str("    let mut out = String::with_capacity(512);\n");
 
     for field in &typedef.fields {
@@ -202,7 +202,7 @@ fn generate_single_format(out: &mut String, typedef: &TypeDef) {
         if is_option_type(&field.rust_type) {
             let shown = match &field.rust_type {
                 RustType::Option(inner) if is_vec_type(inner) => "{} items\", v.len()",
-                RustType::Option(inner) if is_scalar(inner) => "{v}\"",
+                RustType::Option(inner) if displays(inner, spec) => "{v}\"",
                 _ => "{v:?}\"",
             };
             out.push_str(&format!(
@@ -229,12 +229,14 @@ fn generate_single_format(out: &mut String, typedef: &TypeDef) {
     out.push_str("    out\n");
 }
 
-/// Whether a type prints with `{}`: the scalars do, a list or a struct does not.
-fn is_scalar(rt: &RustType) -> bool {
-    matches!(
-        rt,
-        RustType::String | RustType::I64 | RustType::U64 | RustType::F64 | RustType::Bool
-    )
+/// Whether a type prints with `{}`: the scalars and the generated enums
+/// (which implement Display) do, a list or a struct does not.
+fn displays(rt: &RustType, spec: &ApiSpec) -> bool {
+    match rt {
+        RustType::String | RustType::I64 | RustType::U64 | RustType::F64 | RustType::Bool => true,
+        RustType::Named(n) => spec.types.iter().any(|t| t.rust_name == *n && t.is_enum),
+        _ => false,
+    }
 }
 
 fn generate_generic_format_fn(out: &mut String, fn_name: &str, type_name: &str) {
@@ -331,7 +333,8 @@ mod tests {
             ],
         );
         let mut out = String::new();
-        generate_single_format(&mut out, &typedef);
+        let spec = make_spec(vec![], vec![]);
+        generate_single_format(&mut out, &typedef, &spec);
         assert!(out.contains("writeln!(out, \"Secrets: {} items\", v.len())"));
         assert!(out.contains("writeln!(out, \"Owner: {v:?}\")"));
         assert!(out.contains("writeln!(out, \"Name: {v}\")"));
