@@ -200,9 +200,14 @@ fn generate_single_format(out: &mut String, typedef: &TypeDef) {
         let label = field_label(&field.rust_name);
 
         if is_option_type(&field.rust_type) {
+            let shown = match &field.rust_type {
+                RustType::Option(inner) if is_vec_type(inner) => "{} items\", v.len()",
+                RustType::Option(inner) if is_scalar(inner) => "{v}\"",
+                _ => "{v:?}\"",
+            };
             out.push_str(&format!(
                 "    if let Some(ref v) = data.{} {{\n\
-                 \x20       let _ = writeln!(out, \"{label}: {{v}}\");\n\
+                 \x20       let _ = writeln!(out, \"{label}: {shown});\n\
                  \x20   }}\n",
                 field.rust_name
             ));
@@ -222,6 +227,14 @@ fn generate_single_format(out: &mut String, typedef: &TypeDef) {
     }
 
     out.push_str("    out\n");
+}
+
+/// Whether a type prints with `{}`: the scalars do, a list or a struct does not.
+fn is_scalar(rt: &RustType) -> bool {
+    matches!(
+        rt,
+        RustType::String | RustType::I64 | RustType::U64 | RustType::F64 | RustType::Bool
+    )
 }
 
 fn generate_generic_format_fn(out: &mut String, fn_name: &str, type_name: &str) {
@@ -296,6 +309,33 @@ mod tests {
         make_struct,
     };
     use crate::ir::HttpMethod;
+
+    #[test]
+    fn an_optional_list_prints_its_length_and_an_optional_struct_its_debug_form() {
+        let typedef = make_struct(
+            "ListResult",
+            vec![
+                make_field(
+                    "secrets",
+                    RustType::Option(Box::new(RustType::Vec(Box::new(RustType::Named(
+                        "SecretInfo".into(),
+                    ))))),
+                    false,
+                ),
+                make_field(
+                    "owner",
+                    RustType::Option(Box::new(RustType::Named("Owner".into()))),
+                    false,
+                ),
+                make_field("name", RustType::Option(Box::new(RustType::String)), false),
+            ],
+        );
+        let mut out = String::new();
+        generate_single_format(&mut out, &typedef);
+        assert!(out.contains("writeln!(out, \"Secrets: {} items\", v.len())"));
+        assert!(out.contains("writeln!(out, \"Owner: {v:?}\")"));
+        assert!(out.contains("writeln!(out, \"Name: {v}\")"));
+    }
 
     // -- Top-level generate --
 

@@ -411,7 +411,11 @@ mod tests {
     #[test]
     fn a_multi_line_description_stays_inside_the_doc_comment() {
         let mut out = String::new();
-        push_doc(&mut out, "    ", "first line\nsecond line\n\nfourth - (with) punctuation");
+        push_doc(
+            &mut out,
+            "    ",
+            "first line\nsecond line\n\nfourth - (with) punctuation",
+        );
         assert_eq!(
             out,
             "    /// first line\n    /// second line\n    ///\n    /// fourth - (with) punctuation\n"
@@ -550,7 +554,10 @@ mod tests {
     fn a_field_holding_its_own_struct_is_boxed() {
         let own = RustType::Option(Box::new(RustType::Named("FileInfo".into())));
         assert_eq!(field_type_string(&own, "FileInfo"), "Option<Box<FileInfo>>");
-        assert_eq!(field_type_string(&RustType::Named("FileInfo".into()), "FileInfo"), "Box<FileInfo>");
+        assert_eq!(
+            field_type_string(&RustType::Named("FileInfo".into()), "FileInfo"),
+            "Box<FileInfo>"
+        );
         assert_eq!(field_type_string(&own, "Other"), "Option<FileInfo>");
         let many = RustType::Vec(Box::new(RustType::Named("FileInfo".into())));
         assert_eq!(field_type_string(&many, "FileInfo"), "Vec<FileInfo>");
