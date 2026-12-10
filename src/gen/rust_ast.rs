@@ -1015,17 +1015,17 @@ pub enum Item {
 // ── Rendering ──────────────────────────────────────────────────────────────
 
 fn render_doc(doc: &Doc, out: &mut String, indent: usize, first: &mut bool) {
-    for line in &doc.0 {
+    for line in doc.0.iter().flat_map(|l| l.split('\n')) {
         if *first {
             *first = false;
         } else {
             newline(out, indent);
         }
-        if line.is_empty() {
+        if line.trim().is_empty() {
             out.push_str("///");
         } else {
             out.push_str("/// ");
-            out.push_str(line);
+            out.push_str(line.trim_end());
         }
     }
 }
@@ -1513,6 +1513,19 @@ mod tests {
              \x20   inner: reqwest::Client,\n\
              }\n"
         );
+    }
+
+    #[test]
+    fn a_doc_line_holding_newlines_renders_one_comment_line_each() {
+        let item = Item::Struct(StructDef {
+            doc: Doc(vec!["Gate one.\nOff means - (all) of them.".into()]),
+            attrs: vec![],
+            public: true,
+            name: id("Gate"),
+            fields: vec![],
+        });
+        let out = render_file(&[item]);
+        assert!(out.starts_with("/// Gate one.\n/// Off means - (all) of them.\n"));
     }
 
     #[test]

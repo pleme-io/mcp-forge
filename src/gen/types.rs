@@ -22,10 +22,23 @@ pub fn generate(spec: &ApiSpec) -> String {
     out
 }
 
+fn push_doc(out: &mut String, indent: &str, desc: &str) {
+    for line in desc.lines() {
+        out.push_str(indent);
+        if line.trim().is_empty() {
+            out.push_str("///\n");
+        } else {
+            out.push_str("/// ");
+            out.push_str(line.trim_end());
+            out.push('\n');
+        }
+    }
+}
+
 fn generate_enum(out: &mut String, typedef: &TypeDef) {
     // Doc comment
     if let Some(ref desc) = typedef.description {
-        out.push_str(&format!("/// {desc}\n"));
+        push_doc(out, "", desc);
     }
 
     out.push_str("#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]\n");
@@ -69,7 +82,7 @@ fn generate_enum(out: &mut String, typedef: &TypeDef) {
 fn generate_struct(out: &mut String, typedef: &TypeDef, spec: &ApiSpec) {
     // Doc comment
     if let Some(ref desc) = typedef.description {
-        out.push_str(&format!("/// {desc}\n"));
+        push_doc(out, "", desc);
     }
 
     out.push_str("#[derive(Debug, Clone, Serialize, Deserialize)]\n");
@@ -97,7 +110,7 @@ fn generate_struct(out: &mut String, typedef: &TypeDef, spec: &ApiSpec) {
 fn generate_field(out: &mut String, field: &FieldDef) {
     // Doc comment
     if let Some(ref desc) = field.description {
-        out.push_str(&format!("    /// {desc}\n"));
+        push_doc(out, "    ", desc);
     }
 
     if !field.required {
@@ -380,6 +393,17 @@ mod tests {
             code.contains("lowercase"),
             "all-lowercase variants should get lowercase rename"
         );
+    }
+
+    #[test]
+    fn a_multi_line_description_stays_inside_the_doc_comment() {
+        let mut out = String::new();
+        push_doc(&mut out, "    ", "first line\nsecond line\n\nfourth - (with) punctuation");
+        assert_eq!(
+            out,
+            "    /// first line\n    /// second line\n    ///\n    /// fourth - (with) punctuation\n"
+        );
+        assert!(out.lines().all(|l| l.trim_start().starts_with("///")));
     }
 
     #[test]
