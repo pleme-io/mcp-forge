@@ -13,7 +13,9 @@ pub fn generate(spec: &ApiSpec) -> String {
     out.push_str("use serde::{Deserialize, Serialize};\n\n");
 
     for typedef in &spec.types {
-        if typedef.is_enum {
+        if let Some(alias) = &typedef.alias {
+            generate_alias(&mut out, typedef, alias);
+        } else if typedef.is_enum {
             generate_enum(&mut out, typedef);
         } else {
             generate_struct(&mut out, typedef, spec);
@@ -34,6 +36,13 @@ fn push_doc(out: &mut String, indent: &str, desc: &str) {
             out.push('\n');
         }
     }
+}
+
+fn generate_alias(out: &mut String, typedef: &TypeDef, alias: &RustType) {
+    if let Some(ref desc) = typedef.description {
+        push_doc(out, "", desc);
+    }
+    out.push_str(&format!("pub type {} = {alias};\n\n", typedef.rust_name));
 }
 
 fn generate_enum(out: &mut String, typedef: &TypeDef) {
@@ -330,6 +339,7 @@ mod tests {
                 },
             ],
             description: None,
+            alias: None,
         };
         let spec = make_spec(vec![mode], vec![]);
         let code = generate(&spec);
@@ -357,6 +367,7 @@ mod tests {
                 },
             ],
             description: None,
+            alias: None,
         };
         let spec = make_spec(vec![prio], vec![]);
         let code = generate(&spec);
@@ -469,6 +480,7 @@ mod tests {
             is_enum: false,
             enum_variants: vec![],
             description: None,
+            alias: None,
         };
         let spec = make_spec(vec![item], vec![]);
         let code = generate(&spec);
@@ -496,6 +508,15 @@ mod tests {
             code.contains("pub r#type: String,"),
             "Rust keywords should be escaped with r#"
         );
+    }
+
+    #[test]
+    fn alias_typedef_renders_a_type_alias() {
+        let mut batch = make_struct("BatchRequest", vec![]);
+        batch.alias = Some(RustType::Vec(Box::new(RustType::Named("BatchLine".into()))));
+        let code = generate(&make_spec(vec![batch], vec![]));
+        assert!(code.contains("pub type BatchRequest = Vec<BatchLine>;"));
+        assert!(!code.contains("pub struct BatchRequest"));
     }
 
     #[test]
@@ -565,6 +586,7 @@ mod tests {
                 },
             ],
             description: None,
+            alias: None,
         };
         assert!(infer_enum_rename(&mixed).is_none());
     }
@@ -578,6 +600,7 @@ mod tests {
             is_enum: true,
             enum_variants: vec![],
             description: None,
+            alias: None,
         };
         assert!(infer_enum_rename(&empty).is_none());
     }
@@ -602,6 +625,7 @@ mod tests {
                 },
             ],
             description: None,
+            alias: None,
         };
         assert_eq!(infer_enum_rename(&mode), Some("UPPERCASE".into()));
     }
@@ -626,6 +650,7 @@ mod tests {
                 },
             ],
             description: None,
+            alias: None,
         };
         assert_eq!(infer_enum_rename(&mode), Some("snake_case".into()));
     }
@@ -683,6 +708,7 @@ mod tests {
             is_enum: false,
             enum_variants: vec![],
             description: None,
+            alias: None,
         };
         let spec = make_spec(vec![item], vec![]);
         let code = generate(&spec);
@@ -736,6 +762,7 @@ mod tests {
                 },
             ],
             description: None,
+            alias: None,
         };
         let spec = make_spec(vec![mixed], vec![]);
         let code = generate(&spec);

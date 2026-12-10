@@ -152,6 +152,8 @@ pub struct OpRequestBody {
     pub fields: Vec<FieldDef>,
     /// If the body maps to a single named type, store that name.
     pub type_name: Option<String>,
+    /// The whole body type when the body schema is an array, e.g. `Vec<Line>`.
+    pub items: Option<RustType>,
 }
 
 #[derive(Debug, Clone)]
@@ -174,6 +176,8 @@ pub struct TypeDef {
     pub is_enum: bool,
     pub enum_variants: Vec<EnumVariant>,
     pub description: Option<String>,
+    /// Set when the schema is an array: the type is `pub type Name = <alias>;`.
+    pub alias: Option<RustType>,
 }
 
 #[derive(Debug, Clone)]
@@ -360,6 +364,24 @@ impl<'a> Converter<'a> {
                 is_enum: true,
                 enum_variants: variants,
                 description: schema.description.clone(),
+                alias: None,
+            });
+            return rust_name;
+        }
+
+        if schema.schema_type.as_deref() == Some("array") && schema.properties.is_empty() {
+            let item_context = format!("{name}_item");
+            let element = schema.items.as_ref().map_or(RustType::Value, |s| {
+                self.schema_to_rust_type(s, Some(&item_context))
+            });
+            self.types.push(TypeDef {
+                name: name.to_string(),
+                rust_name: rust_name.clone(),
+                fields: Vec::new(),
+                is_enum: false,
+                enum_variants: Vec::new(),
+                description: schema.description.clone(),
+                alias: Some(RustType::Vec(Box::new(element))),
             });
             return rust_name;
         }
@@ -383,6 +405,7 @@ impl<'a> Converter<'a> {
             is_enum: false,
             enum_variants: Vec::new(),
             description: schema.description.clone(),
+            alias: None,
         });
 
         rust_name
@@ -505,6 +528,7 @@ impl<'a> Converter<'a> {
                         is_enum: true,
                         enum_variants: variants,
                         description: schema.description.clone(),
+                        alias: None,
                     });
                 }
                 return RustType::Named(enum_name);
@@ -708,8 +732,9 @@ impl<'a> Converter<'a> {
 
         let fields = self.schema_to_fields(&self.merge_all_of(&resolved_schema));
 
+        let is_array = resolved_schema.schema_type.as_deref() == Some("array");
         let type_name = type_name.or_else(|| {
-            (!fields.is_empty()).then(|| {
+            (!fields.is_empty() || is_array).then(|| {
                 let name = format!("{operation_id}_body").to_upper_camel_case();
                 let schema_copy = resolved_schema.clone();
                 self.ensure_type(&name, &schema_copy);
@@ -720,6 +745,12 @@ impl<'a> Converter<'a> {
         Some(OpRequestBody {
             required: body.required,
             fields,
+            items: type_name.as_ref().and_then(|n| {
+                self.types
+                    .iter()
+                    .find(|t| t.rust_name == *n)
+                    .and_then(|t| t.alias.clone())
+            }),
             type_name,
         })
     }
@@ -1273,6 +1304,100 @@ paths: {}
             "Pet".into(),
         )))));
         assert_eq!(format!("{nested}"), "Option<Vec<Pet>>");
+    }
+
+    const ARRAY_BODY_YAML: &str = r##"
+info:
+  title: Batch
+  version: "1.0.0"
+paths:
+  /encrypt-batch:
+    post:
+      operationId: encryptBatch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchRequest"
+      responses:
+        "200":
+          description: ok
+  /tag-batch:
+    post:
+      operationId: tagBatch
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: string
+      responses:
+        "200":
+          description: ok
+components:
+  schemas:
+    BatchRequest:
+      type: array
+      items:
+        $ref: "#/components/schemas/BatchLine"
+    BatchLine:
+      type: object
+      properties:
+        plaintext:
+          type: string
+"##;
+
+    #[test]
+    fn array_schema_is_an_alias_of_a_vec() {
+        let api = parse_ir(ARRAY_BODY_YAML);
+        let batch = api
+            .types
+            .iter()
+            .find(|t| t.rust_name == "BatchRequest")
+            .unwrap();
+        assert_eq!(
+            batch.alias,
+            Some(RustType::Vec(Box::new(RustType::Named("BatchLine".into()))))
+        );
+        assert!(batch.fields.is_empty());
+    }
+
+    #[test]
+    fn array_request_body_carries_its_vec_type() {
+        let api = parse_ir(ARRAY_BODY_YAML);
+        let by_ref = api
+            .operations
+            .iter()
+            .find(|o| o.id == "encrypt_batch")
+            .unwrap()
+            .request_body
+            .as_ref()
+            .unwrap();
+        assert_eq!(by_ref.type_name.as_deref(), Some("BatchRequest"));
+        assert_eq!(
+            by_ref.items,
+            Some(RustType::Vec(Box::new(RustType::Named("BatchLine".into()))))
+        );
+        let inline = api
+            .operations
+            .iter()
+            .find(|o| o.id == "tag_batch")
+            .unwrap()
+            .request_body
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            inline.items,
+            Some(RustType::Vec(Box::new(RustType::String)))
+        );
+        let alias_name = inline.type_name.as_deref().unwrap();
+        assert!(
+            api.types
+                .iter()
+                .any(|t| t.rust_name == alias_name && t.alias.is_some())
+        );
     }
 
     // -- Schema type mapping --
@@ -2459,6 +2584,7 @@ components:
                 required: true,
                 fields: vec![],
                 type_name: Some("CreatePetBody".into()),
+                items: None,
             }),
             response_type: None,
             errors: vec![],

@@ -26,6 +26,7 @@ pub fn make_struct(name: &str, fields: Vec<FieldDef>) -> TypeDef {
         is_enum: false,
         enum_variants: Vec::new(),
         description: None,
+        alias: None,
     }
 }
 
@@ -44,6 +45,7 @@ pub fn make_enum(name: &str, variants: Vec<&str>) -> TypeDef {
             })
             .collect(),
         description: None,
+        alias: None,
     }
 }
 

@@ -61,7 +61,11 @@ pub fn generate(spec: &ApiSpec) -> String {
 
         // Find the TypeDef for this response type (only for Named types)
         if let RustType::Named(type_name) = response_type {
-            if let Some(typedef) = spec.types.iter().find(|t| t.rust_name == *type_name) {
+            if let Some(typedef) = spec
+                .types
+                .iter()
+                .find(|t| t.rust_name == *type_name && t.alias.is_none())
+            {
                 generate_format_fn(&mut out, &fn_name, &response_type_str, typedef, spec);
             } else {
                 generate_generic_format_fn(&mut out, &fn_name, &response_type_str);

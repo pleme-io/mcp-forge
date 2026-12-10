@@ -156,6 +156,7 @@ mod tests {
                             },
                         ],
                         type_name: Some("CreatePetRequest".into()),
+                        items: None,
                     }),
                     response_type: Some(RustType::Named("Pet".into())),
                     errors: vec![],
@@ -222,6 +223,7 @@ mod tests {
                     is_enum: false,
                     enum_variants: vec![],
                     description: Some("A pet in the store.".into()),
+                    alias: None,
                 },
                 TypeDef {
                     name: "PetStatus".into(),
@@ -243,6 +245,7 @@ mod tests {
                         },
                     ],
                     description: None,
+                    alias: None,
                 },
                 TypeDef {
                     name: "CreatePetRequest".into(),
@@ -268,6 +271,7 @@ mod tests {
                     is_enum: false,
                     enum_variants: vec![],
                     description: None,
+                    alias: None,
                 },
             ],
         }
@@ -712,6 +716,7 @@ mod tests {
             required: true,
             fields,
             type_name: Some(type_name.into()),
+            items: None,
         }
     }
 

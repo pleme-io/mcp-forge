@@ -216,26 +216,15 @@ fn input_params(op: &Operation) -> Vec<&OpParameter> {
 fn input_struct(op: &Operation) -> Option<StructDef> {
     let params = input_params(op);
     let body_fields = op.request_body.as_ref().map(|b| &b.fields);
-    let has_body_fields = body_fields.is_some_and(|f| !f.is_empty());
 
-    if params.is_empty() && !has_body_fields {
+    if params.is_empty() && !body_input(op) {
         return None;
     }
-
-    let described = |description: &Option<String>| {
-        description.as_ref().map_or_else(Vec::new, |d| {
-            vec![Attr::KeyValue {
-                name: path(&["schemars"]),
-                key: id("description"),
-                value: StrLit::one_line(d.clone()),
-            }]
-        })
-    };
 
     let mut fields = Vec::new();
     for p in &params {
         fields.push(FieldDecl {
-            attrs: described(&p.description),
+            attrs: field_attrs(&p.description, &p.rust_type, p.required),
             public: false,
             name: member(&p.rust_name),
             ty: input_field_ty(&p.rust_type, p.required),
@@ -244,12 +233,20 @@ fn input_struct(op: &Operation) -> Option<StructDef> {
     if let Some(body) = body_fields {
         for f in body {
             fields.push(FieldDecl {
-                attrs: described(&f.description),
+                attrs: field_attrs(&f.description, &f.rust_type, f.required),
                 public: false,
                 name: member(&f.rust_name),
                 ty: input_field_ty(&f.rust_type, f.required),
             });
         }
+    }
+    if let Some(items) = op.request_body.as_ref().and_then(|b| b.items.as_ref()) {
+        fields.push(FieldDecl {
+            attrs: field_attrs(&None, items, true),
+            public: false,
+            name: member("body"),
+            ty: input_field_ty(items, true),
+        });
     }
 
     Some(StructDef {
@@ -273,11 +270,74 @@ fn input_struct_name(op: &Operation) -> String {
 }
 
 fn input_field_ty(rt: &RustType, required: bool) -> TypeExpr {
+    optional_unless(model_ty(rt), rt, required)
+}
+
+fn optional_unless(ty: TypeExpr, rt: &RustType, required: bool) -> TypeExpr {
     if required || rt.is_option() {
-        TypeExpr::Ir(rt.clone())
+        ty
     } else {
-        TypeExpr::App(path(&["Option"]), vec![TypeExpr::Ir(rt.clone())])
+        TypeExpr::App(path(&["Option"]), vec![ty])
     }
+}
+
+fn names_a_model(rt: &RustType) -> bool {
+    match rt {
+        RustType::Named(_) => true,
+        RustType::Vec(inner) | RustType::Option(inner) => names_a_model(inner),
+        _ => false,
+    }
+}
+
+fn model_ty(rt: &RustType) -> TypeExpr {
+    if !names_a_model(rt) {
+        return TypeExpr::Ir(rt.clone());
+    }
+    match rt {
+        RustType::Named(n) => TypeExpr::Path(path(&["crate", "api", "types", n])),
+        RustType::Vec(inner) => TypeExpr::App(path(&["Vec"]), vec![model_ty(inner)]),
+        RustType::Option(inner) => TypeExpr::App(path(&["Option"]), vec![model_ty(inner)]),
+        other => TypeExpr::Ir(other.clone()),
+    }
+}
+
+fn schema_stand_in(rt: &RustType) -> RustType {
+    match rt {
+        RustType::Named(_) => RustType::Value,
+        RustType::Vec(inner) => RustType::Vec(Box::new(schema_stand_in(inner))),
+        RustType::Option(inner) => RustType::Option(Box::new(schema_stand_in(inner))),
+        other => other.clone(),
+    }
+}
+
+fn model_schema_attr(rt: &RustType, required: bool) -> Option<Attr> {
+    names_a_model(rt).then(|| Attr::KeyValue {
+        name: path(&["schemars"]),
+        key: id("with"),
+        value: StrLit::new(
+            optional_unless(TypeExpr::Ir(schema_stand_in(rt)), rt, required).to_rust(),
+        ),
+    })
+}
+
+fn body_input(op: &Operation) -> bool {
+    op.request_body
+        .as_ref()
+        .is_some_and(|b| !b.fields.is_empty() || b.items.is_some())
+}
+
+fn field_attrs(description: &Option<String>, rt: &RustType, required: bool) -> Vec<Attr> {
+    let mut attrs: Vec<Attr> = description
+        .as_ref()
+        .map(|d| Attr::KeyValue {
+            name: path(&["schemars"]),
+            key: id("description"),
+            value: StrLit::one_line(d.clone()),
+        })
+        .into_iter()
+        .collect();
+    attrs.extend(model_schema_attr(rt, required));
+    attrs
 }
 
 // ── Server construction ────────────────────────────────────────────────────
@@ -536,15 +596,8 @@ fn tool_method(op: &Operation) -> FnDef {
         .or(op.description.as_deref())
         .unwrap_or(&default_description);
 
-    let has_params = !op.parameters.is_empty()
-        || op
-            .request_body
-            .as_ref()
-            .is_some_and(|b| !b.fields.is_empty());
-    let has_body = op
-        .request_body
-        .as_ref()
-        .is_some_and(|b| !b.fields.is_empty());
+    let has_params = !op.parameters.is_empty() || body_input(op);
+    let has_body = body_input(op);
 
     // Parameters(input): Parameters<XInput>  /  Parameters(_): Parameters<serde_json::Value>
     let (binding, input_ty) = if has_params {
@@ -643,6 +696,14 @@ fn tool_method(op: &Operation) -> FnDef {
 
 /// `let req = crate::api::types::XRequest { field: input.field.clone(), … };`
 fn request_body_stmt(op: &Operation) -> Stmt {
+    if op.request_body.as_ref().is_some_and(|b| b.items.is_some()) {
+        return Stmt::Let {
+            name: id("req"),
+            mutable: false,
+            ty: None,
+            init: call(input_field("body"), "clone", vec![]),
+        };
+    }
     let fields = op
         .request_body
         .as_ref()
@@ -857,6 +918,7 @@ mod tests {
                     default_value: None,
                 }],
                 type_name: Some("CreateItemRequest".into()),
+                items: None,
             }),
             response_type: Some(RustType::Named("Item".into())),
             errors: vec![],
@@ -958,6 +1020,7 @@ mod tests {
                     },
                 ],
                 type_name: Some("CreateItemRequest".into()),
+                items: None,
             }),
             response_type: Some(RustType::Named("Item".into())),
             errors: vec![],
@@ -990,6 +1053,7 @@ mod tests {
                     default_value: None,
                 }],
                 type_name: Some("CreateRuleRequest".into()),
+                items: None,
             }),
             response_type: Some(RustType::Named("Rule".into())),
             errors: vec![],
@@ -999,6 +1063,66 @@ mod tests {
         assert!(code.contains("r#type: input.r#type.clone(),"));
         assert!(!code.contains(" type: "));
         assert!(!code.contains("input.type"));
+    }
+
+    #[test]
+    fn array_body_is_a_tool_input_passed_through() {
+        let op = Operation {
+            id: "encrypt_batch".into(),
+            method: HttpMethod::Post,
+            path: "/encrypt-batch".into(),
+            summary: None,
+            description: None,
+            parameters: vec![],
+            request_body: Some(OpRequestBody {
+                required: true,
+                fields: vec![],
+                type_name: Some("BatchRequest".into()),
+                items: Some(RustType::Vec(Box::new(RustType::Named("BatchLine".into())))),
+            }),
+            response_type: Some(RustType::Named("BatchResult".into())),
+            errors: vec![],
+        };
+        let code = generate(&make_spec(vec![op]));
+        assert!(code.contains("struct EncryptBatchInput {"));
+        assert!(code.contains("#[schemars(with = \"Vec<serde_json::Value>\")]"));
+        assert!(code.contains("    body: Vec<crate::api::types::BatchLine>,"));
+        assert!(code.contains("let req = input.body.clone();"));
+        assert!(code.contains("self.client.encrypt_batch(&req)"));
+        assert!(!code.contains("Parameters(_): Parameters<serde_json::Value>"));
+    }
+
+    #[test]
+    fn model_typed_input_field_is_path_qualified_with_a_schema_stand_in() {
+        let op = Operation {
+            id: "client_event".into(),
+            method: HttpMethod::Post,
+            path: "/client-event".into(),
+            summary: None,
+            description: None,
+            parameters: vec![],
+            request_body: Some(OpRequestBody {
+                required: true,
+                fields: vec![FieldDef {
+                    name: "injector-certificate".into(),
+                    rust_name: "injector_certificate".into(),
+                    rust_type: RustType::Named("InjectorCertificateEvent".into()),
+                    required: false,
+                    description: None,
+                    default_value: None,
+                }],
+                type_name: Some("ClientEvent".into()),
+                items: None,
+            }),
+            response_type: None,
+            errors: vec![],
+        };
+        let code = generate(&make_spec(vec![op]));
+        assert!(code.contains(
+            "    injector_certificate: Option<crate::api::types::InjectorCertificateEvent>,"
+        ));
+        assert!(code.contains("#[schemars(with = \"Option<serde_json::Value>\")]"));
+        assert!(!code.contains(" Option<InjectorCertificateEvent>"));
     }
 
     // -- Helper function tests --
@@ -1155,6 +1279,7 @@ mod tests {
                     default_value: None,
                 }],
                 type_name: Some("UpdateSettingRequest".into()),
+                items: None,
             }),
             response_type: Some(RustType::Named("Setting".into())),
             errors: vec![],
@@ -1383,6 +1508,7 @@ mod tests {
                     default_value: None,
                 }],
                 type_name: None,
+                items: None,
             }),
             response_type: Some(RustType::Named("Result".into())),
             errors: vec![],
