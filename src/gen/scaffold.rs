@@ -37,7 +37,7 @@ fn generate_cargo_toml(spec: &ApiSpec) -> String {
     let name = spec.name.to_snake_case();
     let default_description = format!("Rust CLI + MCP server for {}", spec.name);
     let description = spec.description.as_deref().unwrap_or(&default_description);
-    let version = &spec.version;
+    let version = crate_version(&spec.version);
 
     format!(
         r#"[package]
@@ -81,6 +81,20 @@ strip = true
 pedantic = "warn"
 "#
     )
+}
+
+fn crate_version(version: &str) -> String {
+    let parts: Vec<&str> = version.split('.').collect();
+    let numeric = parts
+        .iter()
+        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    if numeric && parts.len() < 3 {
+        let mut padded = parts;
+        padded.resize(3, "0");
+        padded.join(".")
+    } else {
+        version.to_string()
+    }
 }
 
 fn generate_main_rs(spec: &ApiSpec) -> String {
@@ -635,6 +649,17 @@ mod tests {
         let spec = make_spec();
         let content = generate_cargo_toml(&spec);
         assert!(content.contains("version = \"2.0.0\""));
+    }
+
+    #[test]
+    fn cargo_toml_version_is_semver_when_the_spec_gives_two_parts() {
+        let mut spec = make_spec();
+        spec.version = "3.0".into();
+        assert!(generate_cargo_toml(&spec).contains("version = \"3.0.0\""));
+        spec.version = "7".into();
+        assert!(generate_cargo_toml(&spec).contains("version = \"7.0.0\""));
+        spec.version = "1.2.3-beta".into();
+        assert!(generate_cargo_toml(&spec).contains("version = \"1.2.3-beta\""));
     }
 
     #[test]
