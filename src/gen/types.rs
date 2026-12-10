@@ -95,7 +95,7 @@ fn generate_struct(out: &mut String, typedef: &TypeDef, spec: &ApiSpec) {
     out.push_str(&format!("pub struct {} {{\n", typedef.rust_name));
 
     for field in &typedef.fields {
-        generate_field(out, field);
+        generate_field(out, field, &typedef.rust_name);
     }
 
     // Response types get a serde(flatten) extra field to capture unknown properties
@@ -107,7 +107,7 @@ fn generate_struct(out: &mut String, typedef: &TypeDef, spec: &ApiSpec) {
     out.push_str("}\n\n");
 }
 
-fn generate_field(out: &mut String, field: &FieldDef) {
+fn generate_field(out: &mut String, field: &FieldDef, owner: &str) {
     // Doc comment
     if let Some(ref desc) = field.description {
         push_doc(out, "    ", desc);
@@ -137,8 +137,21 @@ fn generate_field(out: &mut String, field: &FieldDef) {
     out.push_str(&format!(
         "    pub {}: {},\n",
         field_name,
-        rust_type_to_string(&field.rust_type)
+        field_type_string(&field.rust_type, owner)
     ));
+}
+
+/// A field's type as written inside the struct `owner`: a field holding the
+/// owner itself (directly or as an `Option`) is boxed, since a struct that
+/// contains itself by value has infinite size.
+fn field_type_string(rt: &RustType, owner: &str) -> String {
+    match rt {
+        RustType::Named(n) if n == owner => format!("Box<{n}>"),
+        RustType::Option(inner) if matches!(inner.as_ref(), RustType::Named(n) if n == owner) => {
+            format!("Option<Box<{owner}>>")
+        }
+        _ => rust_type_to_string(rt),
+    }
 }
 
 fn rust_type_to_string(rt: &RustType) -> String {
@@ -531,6 +544,16 @@ mod tests {
         assert!(is_rust_keyword("self"));
         assert!(!is_rust_keyword("name"));
         assert!(!is_rust_keyword("id"));
+    }
+
+    #[test]
+    fn a_field_holding_its_own_struct_is_boxed() {
+        let own = RustType::Option(Box::new(RustType::Named("FileInfo".into())));
+        assert_eq!(field_type_string(&own, "FileInfo"), "Option<Box<FileInfo>>");
+        assert_eq!(field_type_string(&RustType::Named("FileInfo".into()), "FileInfo"), "Box<FileInfo>");
+        assert_eq!(field_type_string(&own, "Other"), "Option<FileInfo>");
+        let many = RustType::Vec(Box::new(RustType::Named("FileInfo".into())));
+        assert_eq!(field_type_string(&many, "FileInfo"), "Vec<FileInfo>");
     }
 
     #[test]
