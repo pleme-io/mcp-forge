@@ -273,7 +273,7 @@ fn url_helper() -> FnDef {
 
 // ── The HTTP helper table ──────────────────────────────────────────────────
 //
-// Twelve helpers that differ only in verb, whether they take a request body,
+// Helpers that differ only in verb, whether they take a request body,
 // and whether they decode a response. They used to be twelve near-identical
 // blocks of string concatenation; they are now twelve rows and one builder.
 // Adding a helper is a row.
@@ -352,6 +352,18 @@ const HTTP_HELPERS: &[Helper] = &[
     Helper {
         name: "patch_no_response",
         verb: HttpMethod::Patch,
+        has_body: true,
+        returns_value: false,
+    },
+    Helper {
+        name: "delete_with_body",
+        verb: HttpMethod::Delete,
+        has_body: true,
+        returns_value: true,
+    },
+    Helper {
+        name: "delete_with_body_no_response",
+        verb: HttpMethod::Delete,
         has_body: true,
         returns_value: false,
     },
@@ -783,7 +795,13 @@ fn http_method_fn(method: HttpMethod, has_body: bool) -> &'static str {
         }
         HttpMethod::Put => "put",
         HttpMethod::Patch => "patch",
-        HttpMethod::Delete => "delete",
+        HttpMethod::Delete => {
+            if has_body {
+                "delete_with_body"
+            } else {
+                "delete"
+            }
+        }
     }
 }
 
@@ -800,7 +818,13 @@ fn http_method_fn_empty(method: HttpMethod, has_body: bool) -> &'static str {
         }
         HttpMethod::Put => "put_no_response",
         HttpMethod::Patch => "patch_no_response",
-        HttpMethod::Delete => "delete_empty",
+        HttpMethod::Delete => {
+            if has_body {
+                "delete_with_body_no_response"
+            } else {
+                "delete_empty"
+            }
+        }
     }
 }
 
@@ -1536,6 +1560,21 @@ mod tests {
             http_method_fn_empty(HttpMethod::Patch, true),
             "patch_no_response"
         );
+    }
+
+    #[test]
+    fn delete_with_a_body_selects_a_helper_that_sends_it() {
+        assert_eq!(http_method_fn(HttpMethod::Delete, true), "delete_with_body");
+        assert_eq!(
+            http_method_fn_empty(HttpMethod::Delete, true),
+            "delete_with_body_no_response"
+        );
+        let spec = make_spec("TestApi", AuthMethod::None, vec![]);
+        let code = generate(&spec);
+        assert!(code.contains(
+            "async fn delete_with_body<B: serde::Serialize, T: serde::de::DeserializeOwned>("
+        ));
+        assert!(code.contains("async fn delete_with_body_no_response<B: serde::Serialize>("));
     }
 
     #[test]

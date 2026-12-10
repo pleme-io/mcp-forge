@@ -188,6 +188,38 @@ impl PetStoreClient {
         Self::handle_empty_response(resp).await
     }
 
+    async fn delete_with_body<B: serde::Serialize, T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
+        let resp = self
+            .inner
+            .delete(&self.url(path))
+            .bearer_auth(self.api_key.expose())
+            .json(body)
+            .send()
+            .await
+            .map_err(PetStoreError::Request)?;
+        Self::handle_response(resp).await
+    }
+
+    async fn delete_with_body_no_response<B: serde::Serialize>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<()> {
+        let resp = self
+            .inner
+            .delete(&self.url(path))
+            .bearer_auth(self.api_key.expose())
+            .json(body)
+            .send()
+            .await
+            .map_err(PetStoreError::Request)?;
+        Self::handle_empty_response(resp).await
+    }
+
     async fn get_empty(&self, path: &str) -> Result<()> {
         let resp = self
             .inner
