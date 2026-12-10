@@ -4,18 +4,20 @@ expression: "super::client::generate(&spec)"
 ---
 use crate::api::types::*;
 use crate::error::{MatrixApiError, Result};
+use cofre_secret::Secret;
+use std::sync::Arc;
 
 /// HTTP client for the matrix_api API.
 #[derive(Debug, Clone)]
 pub struct MatrixApiClient {
     inner: reqwest::Client,
     base_url: String,
-    api_key: String,
+    api_key: Arc<Secret>,
 }
 
 impl MatrixApiClient {
     /// Create a new client.
-    pub fn new(base_url: &str, api_key: &str) -> Result<Self> {
+    pub fn new(base_url: &str, api_key: Arc<Secret>) -> Result<Self> {
         let inner = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60))
             .user_agent("pleme-io/matrix_api 2.3.4")
@@ -25,7 +27,7 @@ impl MatrixApiClient {
         Ok(Self {
             inner,
             base_url: base_url.trim_end_matches('/').to_string(),
-            api_key: api_key.to_string(),
+            api_key,
         })
     }
 
@@ -37,7 +39,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .get(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .send()
             .await
             .map_err(MatrixApiError::Request)?;
@@ -52,7 +54,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .post(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .json(body)
             .send()
             .await
@@ -64,7 +66,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .post(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .send()
             .await
             .map_err(MatrixApiError::Request)?;
@@ -79,7 +81,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .put(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .json(body)
             .send()
             .await
@@ -95,7 +97,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .patch(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .json(body)
             .send()
             .await
@@ -107,7 +109,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .delete(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .send()
             .await
             .map_err(MatrixApiError::Request)?;
@@ -118,7 +120,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .delete(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .send()
             .await
             .map_err(MatrixApiError::Request)?;
@@ -129,7 +131,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .post(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .send()
             .await
             .map_err(MatrixApiError::Request)?;
@@ -144,7 +146,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .post(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .json(body)
             .send()
             .await
@@ -160,7 +162,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .put(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .json(body)
             .send()
             .await
@@ -176,7 +178,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .patch(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .json(body)
             .send()
             .await
@@ -188,7 +190,7 @@ impl MatrixApiClient {
         let resp = self
             .inner
             .get(&self.url(path))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .send()
             .await
             .map_err(MatrixApiError::Request)?;

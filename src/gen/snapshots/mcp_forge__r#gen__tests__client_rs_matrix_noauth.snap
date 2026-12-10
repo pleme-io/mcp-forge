@@ -4,6 +4,8 @@ expression: code
 ---
 use crate::api::types::*;
 use crate::error::{MatrixApiError, Result};
+use cofre_secret::Secret;
+use std::sync::Arc;
 
 /// HTTP client for the matrix_api API.
 ///
@@ -13,12 +15,12 @@ use crate::error::{MatrixApiError, Result};
 pub struct MatrixApiClient {
     inner: reqwest::Client,
     base_url: String,
-    api_key: String,
+    api_key: Arc<Secret>,
 }
 
 impl MatrixApiClient {
     /// Create a new client.
-    pub fn new(base_url: &str, api_key: &str) -> Result<Self> {
+    pub fn new(base_url: &str, api_key: Arc<Secret>) -> Result<Self> {
         let inner = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60))
             .user_agent("pleme-io/matrix_api 2.3.4")
@@ -28,7 +30,7 @@ impl MatrixApiClient {
         Ok(Self {
             inner,
             base_url: base_url.trim_end_matches('/').to_string(),
-            api_key: api_key.to_string(),
+            api_key,
         })
     }
 

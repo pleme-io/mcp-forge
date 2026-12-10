@@ -355,7 +355,7 @@ mod tests {
         assert!(content.contains("pub async fn get_pet("));
         assert!(content.contains("pub async fn create_pet("));
         assert!(content.contains("pub async fn delete_pet("));
-        assert!(content.contains(".bearer_auth(&self.api_key)"));
+        assert!(content.contains(".bearer_auth(self.api_key.expose())"));
     }
 
     #[test]

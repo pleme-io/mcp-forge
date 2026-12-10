@@ -312,7 +312,7 @@ fn constructor(client_type: &str, config_type: &str) -> FnDef {
                         Box::new(var("config")),
                         id("api_url"),
                     ))),
-                    Expr::Ref(Box::new(var("api_key"))),
+                    var("api_key"),
                 ],
             ),
             "map_err",
@@ -788,6 +788,8 @@ mod tests {
         assert!(code.contains("TestApiConfig::load()"));
         assert!(code.contains("auth::resolve_api_key"));
         assert!(code.contains("TestApiClient::new"));
+        assert!(code.contains("TestApiClient::new(&config.api_url, api_key)"));
+        assert!(!code.contains("&api_key"));
     }
 
     // -- Input structs --

@@ -11,7 +11,7 @@ use heck::{ToSnakeCase, ToUpperCamelCase};
 /// - `src/main.rs` -- dual-mode entry point (CLI + MCP server)
 /// - `src/error.rs` -- thiserror enum
 /// - `src/config.rs` -- shikumi-style config loading with `{APP}_CONFIG` env
-/// - `src/auth.rs` -- API key resolution (flag > env > file)
+/// - `src/auth.rs` -- API key resolution (env > file > deprecated flag) into `Arc<Secret>`
 /// - `src/api/mod.rs` -- module declaration
 /// - `flake.nix` -- substrate pattern with `crateOverrides` for rmcp
 /// - `module/default.nix` -- home-manager module with `mkMcpOptions`
@@ -55,6 +55,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 clap = {{ version = "4", features = ["derive"] }}
+cofre-secret = "0.1"
 heck = "0.5"
 kotae = "0.1"
 okiba = "0.2"
@@ -84,6 +85,7 @@ pedantic = "warn"
 
 fn generate_main_rs(spec: &ApiSpec) -> String {
     let name = spec.name.to_snake_case();
+    let env_var = format!("{}_API_KEY", name.to_uppercase());
     let config_type = format!("{}Config", spec.name.to_upper_camel_case());
     let default_description = format!("{name} CLI + MCP server");
     let description = spec.description.as_deref().unwrap_or(&default_description);
@@ -109,7 +111,8 @@ struct Cli {{
     #[command(subcommand)]
     command: Option<Command>,
 
-    /// API key (overrides env and config file)
+    /// DEPRECATED and NOT READ: set {env_var} or write the key to the
+    /// configured api_key_file (mode 0600). Kept so existing invocations parse.
     #[arg(long)]
     api_key: Option<String>,
 
@@ -132,12 +135,25 @@ async fn main() -> ExitCode {{
     match cli.command {{
         None | Some(Command::Serve) => {{
             init_tracing(true);
+            warn_on_argv_api_key(cli.api_key.as_deref());
             if let Err(e) = mcp::run().await {{
                 eprintln!("MCP server error: {{e}}");
                 return ExitCode::FAILURE;
             }}
             ExitCode::SUCCESS
         }}
+    }}
+}}
+
+fn warn_on_argv_api_key(api_key: Option<&str>) {{
+    if api_key.is_some() {{
+        tracing::warn!(
+            "--api-key is deprecated and is NOT read: a credential on the command \
+             line is visible in the process table to every local user and is \
+             written to shell history. Set {env_var}, or write the key \
+             to the configured api_key_file (default \
+             ~/.config/{name}/api-key, mode 0600)."
+        );
     }}
 }}
 
@@ -173,7 +189,7 @@ pub enum {error_name} {{
     #[error("JSON parse error: {{0}}")]
     Json(#[from] serde_json::Error),
 
-    #[error("API key not found -- set --api-key, {env_var}, or create {{path}}")]
+    #[error("API key not found -- set {env_var}, or create {{path}} (mode 0600)")]
     NoApiKey {{ path: PathBuf }},
 }}
 
@@ -268,45 +284,51 @@ impl {config_type} {{
 }
 
 fn generate_auth_rs(spec: &ApiSpec) -> String {
-    let config_type = format!("{}Config", spec.name.to_upper_camel_case());
-    let error_name = format!("{}Error", spec.name.to_upper_camel_case());
-    let env_var = format!("{}_API_KEY", spec.name.to_snake_case().to_uppercase());
+    let pascal = spec.name.to_upper_camel_case();
+    let config_type = format!("{pascal}Config");
+    let error_name = format!("{pascal}Error");
+    let client_type = format!("{pascal}Client");
+    let app_name = spec.name.to_snake_case();
+    let env_var = format!("{}_API_KEY", app_name.to_uppercase());
 
     format!(
         r#"use crate::config::{config_type};
 use crate::error::{{{error_name}, Result}};
+use cofre_secret::Secret;
 use std::path::PathBuf;
+use std::sync::Arc;
+
+pub const API_KEY_ENV: &str = "{env_var}";
 
 /// Resolve the API key from (in priority order):
-/// 1. Explicit CLI flag value
-/// 2. {env_var} environment variable
-/// 3. Contents of the configured api_key_file
-pub fn resolve_api_key(explicit: Option<&str>, config: &{config_type}) -> Result<String> {{
-    // 1. Explicit flag
-    if let Some(key) = explicit {{
-        return Ok(key.to_string());
+/// 1. The `{env_var}` environment variable
+/// 2. Contents of the configured `api_key_file` (mode 0600)
+/// 3. The deprecated `--api-key` flag value, if a caller passes one
+pub fn resolve_api_key(explicit: Option<&str>, config: &{config_type}) -> Result<Arc<Secret>> {{
+    if let Ok(key) = Secret::from_env(API_KEY_ENV) {{
+        return Ok(Arc::new(key));
     }}
 
-    // 2. Environment variable
-    if let Ok(key) = std::env::var("{env_var}") {{
-        if !key.is_empty() {{
-            return Ok(key);
-        }}
-    }}
-
-    // 3. File
     let path = expand_tilde(&config.api_key_file);
-    match std::fs::read_to_string(&path) {{
-        Ok(content) => {{
-            let key = content.trim().to_string();
-            if key.is_empty() {{
-                Err({error_name}::NoApiKey {{ path }})
-            }} else {{
-                Ok(key)
-            }}
+
+    if let Ok(content) = std::fs::read_to_string(&path) {{
+        let key = content.trim();
+        if !key.is_empty() {{
+            return wrap(key, path);
         }}
-        Err(_) => Err({error_name}::NoApiKey {{ path }}),
     }}
+
+    if let Some(key) = explicit.filter(|k| !k.is_empty()) {{
+        return wrap(key, path);
+    }}
+
+    Err({error_name}::NoApiKey {{ path }})
+}}
+
+fn wrap(key: &str, path: PathBuf) -> Result<Arc<Secret>> {{
+    Secret::new(key)
+        .map(Arc::new)
+        .map_err(|_| {error_name}::NoApiKey {{ path }})
 }}
 
 fn expand_tilde(path: &PathBuf) -> PathBuf {{
@@ -317,6 +339,56 @@ fn expand_tilde(path: &PathBuf) -> PathBuf {{
         }}
     }}
     path.clone()
+}}
+
+#[cfg(test)]
+mod tests {{
+    use super::*;
+    use crate::client::{client_type};
+
+    fn config_at(key_file: PathBuf) -> {config_type} {{
+        {config_type} {{
+            api_url: "https://example.invalid".into(),
+            api_key_file: key_file,
+        }}
+    }}
+
+    #[test]
+    fn env_then_file_then_flag() {{
+        let dir = std::env::temp_dir().join(format!("{app_name}_auth_test_{{}}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key_file = dir.join("api-key");
+        std::fs::write(&key_file, "from-file\n").unwrap();
+        let config = config_at(key_file.clone());
+
+        unsafe {{ std::env::set_var(API_KEY_ENV, "from-env") }};
+        let resolved = resolve_api_key(Some("from-argv"), &config).unwrap();
+        assert_eq!(resolved.expose(), "from-env");
+        let resolved = resolve_api_key(None, &config).unwrap();
+        assert_eq!(resolved.expose(), "from-env");
+
+        unsafe {{ std::env::remove_var(API_KEY_ENV) }};
+        let resolved = resolve_api_key(Some("from-argv"), &config).unwrap();
+        assert_eq!(resolved.expose(), "from-file");
+
+        std::fs::remove_file(&key_file).unwrap();
+        let resolved = resolve_api_key(Some("from-argv"), &config).unwrap();
+        assert_eq!(resolved.expose(), "from-argv");
+
+        let err = resolve_api_key(None, &config).unwrap_err().to_string();
+        assert!(!err.contains("--api-key"), "{{err}}");
+        assert!(err.contains(API_KEY_ENV), "{{err}}");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }}
+
+    #[test]
+    fn client_debug_never_shows_the_key() {{
+        let key = Arc::new(Secret::new("sk-debug-probe").unwrap());
+        let client = {client_type}::new("https://example.invalid", key).unwrap();
+        let rendered = format!("{{client:?}}");
+        assert!(!rendered.contains("sk-debug-probe"), "{{rendered}}");
+    }}
 }}
 "#
     )
@@ -747,13 +819,56 @@ mod tests {
     }
 
     #[test]
-    fn auth_rs_priority_order() {
-        let spec = make_spec();
-        let content = generate_auth_rs(&spec);
-        // Check that explicit, env, and file are all present
-        assert!(content.contains("Explicit flag"));
-        assert!(content.contains("Environment variable"));
-        assert!(content.contains("File"));
+    fn auth_rs_resolves_env_then_file_then_flag() {
+        let content = generate_auth_rs(&make_spec());
+        let env = content.find("Secret::from_env(API_KEY_ENV)").unwrap();
+        let file = content.find("std::fs::read_to_string(&path)").unwrap();
+        let flag = content.find("explicit.filter(").unwrap();
+        assert!(env < file && file < flag, "order must be env > file > flag");
+        assert!(content.contains("pub const API_KEY_ENV: &str = \"PET_STORE_API_KEY\";"));
+    }
+
+    #[test]
+    fn auth_rs_returns_an_arc_secret() {
+        let content = generate_auth_rs(&make_spec());
+        assert!(content.contains("use cofre_secret::Secret;"));
+        assert!(content.contains("-> Result<Arc<Secret>>"));
+        assert!(!content.contains("Result<String>"));
+    }
+
+    #[test]
+    fn auth_rs_ships_its_behaviour_tests() {
+        let content = generate_auth_rs(&make_spec());
+        assert!(content.contains("fn env_then_file_then_flag()"));
+        assert!(content.contains("fn client_debug_never_shows_the_key()"));
+        assert!(content.contains("use crate::client::PetStoreClient;"));
+    }
+
+    #[test]
+    fn error_rs_no_api_key_text_omits_the_flag() {
+        let content = generate_error_rs(&make_spec());
+        let line = content
+            .lines()
+            .find(|l| l.contains("API key not found"))
+            .unwrap();
+        assert!(!line.contains("--api-key"), "{line}");
+        assert!(line.contains("PET_STORE_API_KEY"));
+        assert!(line.contains("(mode 0600)"));
+    }
+
+    #[test]
+    fn cargo_toml_depends_on_cofre_secret() {
+        let content = generate_cargo_toml(&make_spec());
+        assert!(content.contains("cofre-secret = \"0.1\""));
+    }
+
+    #[test]
+    fn main_rs_keeps_the_flag_but_warns_and_never_reads_it() {
+        let content = generate_main_rs(&make_spec());
+        assert!(content.contains("api_key: Option<String>,"));
+        assert!(content.contains("warn_on_argv_api_key(cli.api_key.as_deref());"));
+        assert!(content.contains("Set PET_STORE_API_KEY"));
+        assert!(content.contains("~/.config/pet_store/api-key, mode 0600"));
     }
 
     #[test]

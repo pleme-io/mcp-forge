@@ -138,7 +138,7 @@ impl MatrixApiMcp {
         let config = MatrixApiConfig::load();
         let api_key = auth::resolve_api_key(None, &config).map_err(|e| e.to_string())?;
         let client =
-            MatrixApiClient::new(&config.api_url, &api_key).map_err(|e| e.to_string())?;
+            MatrixApiClient::new(&config.api_url, api_key).map_err(|e| e.to_string())?;
 
         Ok(Self {
             client,

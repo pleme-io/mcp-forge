@@ -41,7 +41,7 @@ output/
     mcp.rs           — MCP tools (1 per operation, #[tool_router])
     format.rs        — Text formatters (1 per response type)
     config.rs        — Config loading with {APP}_CONFIG env
-    auth.rs          — API key resolution (flag > env > file)
+    auth.rs          — API key resolution (env > file > deprecated flag) into Arc<Secret>
     error.rs         — thiserror error enum
   Cargo.toml         — All deps (rmcp, reqwest, schemars, clap, serde, tokio)
   flake.nix          — substrate rust-tool-release-flake + crateOverrides

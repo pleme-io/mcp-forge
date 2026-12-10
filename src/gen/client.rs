@@ -93,7 +93,7 @@ pub fn generate(spec: &ApiSpec) -> String {
         fields: vec![
             field("inner", TypeExpr::Path(path(&["reqwest", "Client"]))),
             field("base_url", TypeExpr::Ir(RustType::String)),
-            field("api_key", TypeExpr::Ir(RustType::String)),
+            field("api_key", secret_handle()),
         ],
     };
 
@@ -129,6 +129,16 @@ pub fn generate(spec: &ApiSpec) -> String {
             leaves: vec![error.clone(), path(&["Result"])],
             glob: false,
         },
+        Item::Use {
+            path: path(&["cofre_secret", "Secret"]),
+            leaves: vec![],
+            glob: false,
+        },
+        Item::Use {
+            path: path(&["std", "sync", "Arc"]),
+            leaves: vec![],
+            glob: false,
+        },
         Item::Blank,
         Item::Struct(client_struct),
         Item::Blank,
@@ -141,6 +151,18 @@ pub fn generate(spec: &ApiSpec) -> String {
     ];
 
     render_file(&items)
+}
+
+fn secret_handle() -> TypeExpr {
+    TypeExpr::App(path(&["Arc"]), vec![TypeExpr::Path(path(&["Secret"]))])
+}
+
+fn exposed_key() -> Expr {
+    call(
+        Expr::Field(Box::new(var("self")), id("api_key")),
+        "expose",
+        vec![],
+    )
 }
 
 fn field(name: &str, ty: TypeExpr) -> FieldDecl {
@@ -195,7 +217,7 @@ fn constructor(spec: &ApiSpec, error: &Path) -> FnDef {
                         vec![],
                     ),
                 ),
-                FieldInit::Named(id("api_key"), call(var("api_key"), "to_string", vec![])),
+                FieldInit::Shorthand(id("api_key")),
             ],
             braces: Braces::Multiline,
         }],
@@ -210,7 +232,7 @@ fn constructor(spec: &ApiSpec, error: &Path) -> FnDef {
         generics: vec![],
         params: vec![
             Param::Typed(id("base_url"), TypeExpr::str_ref()),
-            Param::Typed(id("api_key"), TypeExpr::str_ref()),
+            Param::Typed(id("api_key"), secret_handle()),
         ],
         params_layout: Params::Inline,
         ret: result_of(TypeExpr::Path(path(&["Self"]))),
@@ -358,17 +380,11 @@ fn verb_method(verb: HttpMethod) -> &'static str {
 /// occupied is retained, matching the established output.
 fn auth_link(auth: &AuthMethod) -> ChainLink {
     match auth {
-        AuthMethod::Bearer => ChainLink::Call(
-            id("bearer_auth"),
-            vec![Expr::Ref(Box::new(Expr::Field(
-                Box::new(var("self")),
-                id("api_key"),
-            )))],
-        ),
+        AuthMethod::Bearer => ChainLink::Call(id("bearer_auth"), vec![exposed_key()]),
         AuthMethod::Basic => ChainLink::Call(
             id("basic_auth"),
             vec![
-                Expr::Ref(Box::new(Expr::Field(Box::new(var("self")), id("api_key")))),
+                exposed_key(),
                 Expr::Turbofish {
                     base: path(&["Option"]),
                     ty: Box::new(TypeExpr::str_ref()),
@@ -378,10 +394,7 @@ fn auth_link(auth: &AuthMethod) -> ChainLink {
         ),
         AuthMethod::ApiKeyHeader(header) => ChainLink::Call(
             id("header"),
-            vec![
-                Expr::string(header.clone()),
-                Expr::Ref(Box::new(Expr::Field(Box::new(var("self")), id("api_key")))),
-            ],
+            vec![Expr::string(header.clone()), exposed_key()],
         ),
         AuthMethod::None => ChainLink::Absent,
     }
@@ -918,14 +931,19 @@ mod tests {
         assert!(code.contains("pub struct TestApiClient {"));
         assert!(code.contains("inner: reqwest::Client,"));
         assert!(code.contains("base_url: String,"));
-        assert!(code.contains("api_key: String,"));
+        assert!(code.contains("api_key: Arc<Secret>,"));
+        assert!(!code.contains("api_key: String"));
+        assert!(code.contains("use cofre_secret::Secret;"));
+        assert!(code.contains("use std::sync::Arc;"));
     }
 
     #[test]
     fn generates_constructor() {
         let spec = make_spec("TestApi", AuthMethod::Bearer, vec![]);
         let code = generate(&spec);
-        assert!(code.contains("pub fn new(base_url: &str, api_key: &str)"));
+        assert!(code.contains("pub fn new(base_url: &str, api_key: Arc<Secret>)"));
+        assert!(code.contains("            api_key,\n"));
+        assert!(!code.contains("api_key.to_string()"));
         assert!(code.contains("reqwest::Client::builder()"));
         assert!(code.contains("timeout(std::time::Duration::from_secs(60))"));
     }
@@ -952,7 +970,7 @@ mod tests {
     fn bearer_auth_call() {
         assert_eq!(
             auth_call(&AuthMethod::Bearer),
-            ".bearer_auth(&self.api_key)"
+            ".bearer_auth(self.api_key.expose())"
         );
     }
 
@@ -960,7 +978,7 @@ mod tests {
     fn basic_auth_call() {
         assert_eq!(
             auth_call(&AuthMethod::Basic),
-            ".basic_auth(&self.api_key, Option::<&str>::None)"
+            ".basic_auth(self.api_key.expose(), Option::<&str>::None)"
         );
     }
 
@@ -968,7 +986,7 @@ mod tests {
     fn api_key_header_auth_call() {
         assert_eq!(
             auth_call(&AuthMethod::ApiKeyHeader("X-Key".into())),
-            ".header(\"X-Key\", &self.api_key)"
+            ".header(\"X-Key\", self.api_key.expose())"
         );
     }
 
@@ -981,7 +999,7 @@ mod tests {
     fn http_helpers_include_bearer_auth() {
         let spec = make_spec("TestApi", AuthMethod::Bearer, vec![]);
         let code = generate(&spec);
-        assert!(code.contains(".bearer_auth(&self.api_key)"));
+        assert!(code.contains(".bearer_auth(self.api_key.expose())"));
     }
 
     #[test]
@@ -992,7 +1010,7 @@ mod tests {
             vec![],
         );
         let code = generate(&spec);
-        assert!(code.contains(".header(\"X-Api-Key\", &self.api_key)"));
+        assert!(code.contains(".header(\"X-Api-Key\", self.api_key.expose())"));
     }
 
     // -- Operation methods --
@@ -1828,7 +1846,7 @@ mod tests {
     fn http_helpers_include_basic_auth() {
         let spec = make_spec("TestApi", AuthMethod::Basic, vec![]);
         let code = generate(&spec);
-        assert!(code.contains(".basic_auth(&self.api_key, Option::<&str>::None)"));
+        assert!(code.contains(".basic_auth(self.api_key.expose(), Option::<&str>::None)"));
     }
 
     // -- No auth -- no auth call in helpers --

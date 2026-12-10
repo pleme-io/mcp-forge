@@ -58,7 +58,7 @@ impl PetStoreMcp {
         let config = PetStoreConfig::load();
         let api_key = auth::resolve_api_key(None, &config).map_err(|e| e.to_string())?;
         let client =
-            PetStoreClient::new(&config.api_url, &api_key).map_err(|e| e.to_string())?;
+            PetStoreClient::new(&config.api_url, api_key).map_err(|e| e.to_string())?;
 
         Ok(Self {
             client,

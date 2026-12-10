@@ -15,7 +15,7 @@ pub enum PetStoreError {
     #[error("JSON parse error: {0}")]
     Json(#[from] serde_json::Error),
 
-    #[error("API key not found -- set --api-key, PET_STORE_API_KEY, or create {path}")]
+    #[error("API key not found -- set PET_STORE_API_KEY, or create {path} (mode 0600)")]
     NoApiKey { path: PathBuf },
 }
 
