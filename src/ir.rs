@@ -336,7 +336,7 @@ impl<'a> Converter<'a> {
 
     /// Ensure a named type exists in `self.types`. Returns the Rust type name.
     fn ensure_type(&mut self, name: &str, schema: &Schema) -> std::string::String {
-        let rust_name = name.to_upper_camel_case();
+        let rust_name = camel_ident(name);
         if self.emitted.contains(&rust_name) {
             return rust_name;
         }
@@ -348,7 +348,7 @@ impl<'a> Converter<'a> {
                 .iter()
                 .filter_map(|v| v.as_str().map(std::string::String::from))
                 .map(|s| EnumVariant {
-                    rust_name: s.to_upper_camel_case(),
+                    rust_name: camel_ident(&s),
                     name: s,
                 })
                 .collect();
@@ -434,7 +434,7 @@ impl<'a> Converter<'a> {
     fn schema_to_fields(&mut self, schema: &Schema) -> Vec<FieldDef> {
         let mut fields = Vec::new();
         for (name, prop) in &schema.properties {
-            let rust_name = name.to_snake_case();
+            let rust_name = snake_ident(name);
             let required = schema.required.contains(name);
             let mut rust_type = self.schema_to_rust_type(prop, Some(name));
 
@@ -487,14 +487,14 @@ impl<'a> Converter<'a> {
         // Handle enum at the field level — promote to a named type.
         if let Some(enum_vals) = &schema.enum_values {
             if let Some(ctx) = context_name {
-                let enum_name = ctx.to_upper_camel_case();
+                let enum_name = camel_ident(ctx);
                 if !self.emitted.contains(&enum_name) {
                     self.emitted.insert(enum_name.clone());
                     let variants = enum_vals
                         .iter()
                         .filter_map(|v| v.as_str().map(std::string::String::from))
                         .map(|s| EnumVariant {
-                            rust_name: s.to_upper_camel_case(),
+                            rust_name: camel_ident(&s),
                             name: s,
                         })
                         .collect();
@@ -666,7 +666,7 @@ impl<'a> Converter<'a> {
 
         OpParameter {
             name: param.name.clone(),
-            rust_name: param.name.to_snake_case(),
+            rust_name: snake_ident(&param.name),
             location,
             required,
             rust_type,
@@ -758,8 +758,33 @@ impl<'a> Converter<'a> {
     }
 }
 
+fn leading_digit_safe(ident: std::string::String) -> std::string::String {
+    if ident.chars().next().is_none_or(|c| c.is_ascii_digit()) {
+        format!("_{ident}")
+    } else {
+        ident
+    }
+}
+
+pub(crate) fn snake_ident(name: &str) -> std::string::String {
+    leading_digit_safe(name.to_snake_case())
+}
+
+pub(crate) fn camel_ident(name: &str) -> std::string::String {
+    leading_digit_safe(name.to_upper_camel_case())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_name_that_starts_with_a_digit_becomes_a_legal_identifier() {
+        assert_eq!(super::snake_ident("1password-email"), "_1password_email");
+        assert_eq!(super::camel_ident("1password"), "_1password");
+        assert_eq!(super::snake_ident("userId"), "user_id");
+        assert_eq!(super::camel_ident("pet_store"), "PetStore");
+        assert_eq!(super::snake_ident(""), "_");
+    }
+
     use super::*;
     use crate::spec::OpenApiSpec;
 
